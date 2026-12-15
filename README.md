@@ -4,6 +4,11 @@
 
 ## Bản đang triển khai
 
+### Truy cập dành cho giảng viên
+
+- [Mở trang đăng nhập trên Vercel](https://ql-phong-hoc-axhtvq.vercel.app/dang-nhap).
+- Dùng tài khoản xem do nhóm cấp riêng để truy cập các chức năng sau khi đăng nhập.
+
 Mở [bản mới nhất trên Vercel](https://ql-phong-hoc-axhtvq.vercel.app) để xem danh mục phòng và thiết bị, xử lý mượn trả và xem cảnh báo hạn trả.
 
 Mở [web Quản lý phòng học và thiết bị](https://ql-phong-hoc-axhtvq.web.app). Website dùng Authentication và Cloud Firestore của [dự án ql-phong-hoc-axhtvq](https://console.firebase.google.com/project/ql-phong-hoc-axhtvq/overview). Firestore được tạo ở Singapore. Ảnh thiết bị được nén trong trình duyệt và lưu riêng trong Firestore. Quản trị viên mở **Thiết bị → Thêm hoặc Sửa thiết bị → Ảnh thiết bị** để lưu ảnh JPEG, PNG hoặc WebP tối đa 3 MB trước nén.
