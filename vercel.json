@@ -1,0 +1,8 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/dang-nhap", "destination": "/index.html" },
+    { "source": "/dat-lai-mat-khau", "destination": "/index.html" }
+  ]
+}

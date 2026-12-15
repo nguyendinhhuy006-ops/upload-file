@@ -1,0 +1,299 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function flags() {
+      return get(/databases/$(database)/documents/roles/$(request.auth.uid)).data;
+    }
+
+    function campusAccess() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/roles/$(request.auth.uid))
+        && !flags().get('disabled', false)
+        && (flags().get('admin', false) || flags().get('member', false)
+          || flags().get('role', '') in ['admin', 'lecturer', 'student', 'facilities']);
+    }
+
+    function admin() {
+      return campusAccess() && (flags().get('admin', false) || flags().get('role', '') == 'admin');
+    }
+
+    function operator() {
+      return campusAccess() && (admin() || flags().get('role', '') == 'facilities');
+    }
+
+    function canBorrow() {
+      return campusAccess() && (admin() || flags().get('role', '') == 'lecturer'
+        || (flags().get('role', '') == '' && flags().get('member', false)));
+    }
+
+    function canBook() {
+      return canBorrow() || (campusAccess() && flags().get('role', '') == 'student' && flags().get('bookingAllowed', false));
+    }
+
+    function validAction(action, minNote) {
+      return action is map && action.keys().hasAll(['by', 'at', 'note'])
+        && action.keys().hasOnly(['by', 'at', 'note'])
+        && action.by == request.auth.uid && action.at == request.resource.data.updatedAt
+        && action.note is string && action.note.size() >= minNote && action.note.size() <= 240;
+    }
+
+    function validBooking(data) {
+      return data.keys().hasAll(['roomId', 'date', 'start', 'end', 'purpose', 'ownerId', 'ownerName', 'status', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'date', 'start', 'end', 'purpose', 'ownerId', 'ownerName', 'status', 'createdAt'])
+        && data.ownerId == request.auth.uid
+        && data.ownerName is string && data.ownerName.size() > 0 && data.ownerName.size() <= 256
+        && data.roomId is string && data.roomId.matches('^[A-Za-z0-9_-]+$')
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.start is int && data.end is int && data.start >= 1 && data.end <= 10 && data.start <= data.end
+        && data.purpose is string && data.purpose.size() >= 3 && data.purpose.size() <= 160
+        && data.createdAt is int && data.status == 'pending'
+        && get(/databases/$(database)/documents/rooms/$(data.roomId)).data.status == 'active';
+    }
+
+    function reviewedPeriod(booking, ids, id, number, key, removing) {
+      return number < booking.start || number > booking.end
+        || (removing ? ids.get(key, '') != id : ids.get(key, '') == id);
+    }
+
+    function reviewedSlots(booking, id, removing) {
+      let dayId = booking.roomId + '_' + booking.date;
+      let day = getAfter(/databases/$(database)/documents/bookingSlots/$(dayId));
+      let ids = day.data.slots;
+      return reviewedPeriod(booking, ids, id, 1, '1', removing)
+        && reviewedPeriod(booking, ids, id, 2, '2', removing)
+        && reviewedPeriod(booking, ids, id, 3, '3', removing)
+        && reviewedPeriod(booking, ids, id, 4, '4', removing)
+        && reviewedPeriod(booking, ids, id, 5, '5', removing)
+        && reviewedPeriod(booking, ids, id, 6, '6', removing)
+        && reviewedPeriod(booking, ids, id, 7, '7', removing)
+        && reviewedPeriod(booking, ids, id, 8, '8', removing)
+        && reviewedPeriod(booking, ids, id, 9, '9', removing)
+        && reviewedPeriod(booking, ids, id, 10, '10', removing);
+    }
+
+    match /roles/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create, update: if admin() && uid != request.auth.uid
+        && existsAfter(/databases/$(database)/documents/profiles/$(uid))
+        && request.resource.data.keys().hasOnly(['role', 'bookingAllowed', 'disabled'])
+        && request.resource.data.role in ['admin', 'lecturer', 'student', 'facilities', 'disabled']
+        && request.resource.data.bookingAllowed is bool
+        && (!request.resource.data.bookingAllowed || request.resource.data.role == 'student')
+        && request.resource.data.get('disabled', false) == (request.resource.data.role == 'disabled');
+    }
+
+    match /profiles/{uid} {
+      function validProfile(data) {
+        return data.keys().hasOnly(['email', 'name', 'department', 'contact', 'createdAt'])
+          && data.email is string && data.email.size() <= 256
+          && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+          && data.department is string && data.department.size() <= 100
+          && data.contact is string && data.contact.size() <= 64 && data.createdAt is int;
+      }
+      allow get: if signedIn() && (uid == request.auth.uid || admin());
+      allow list: if admin();
+      allow create: if signedIn() && validProfile(request.resource.data)
+        && (admin() || (uid == request.auth.uid && request.resource.data.email == request.auth.token.email));
+      allow update: if signedIn() && (uid == request.auth.uid || admin()) && validProfile(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'department', 'contact']);
+    }
+
+    match /rooms/{id} {
+      allow read: if campusAccess();
+      allow create, update: if admin();
+    }
+
+    match /equipment/{id} {
+      function validStock(data) {
+        return data.get('quantity', 1) is int && data.get('quantity', 1) >= 1 && data.get('quantity', 1) <= 10000
+          && data.get('reserved', 0) is int && data.get('onLoan', 0) is int
+          && data.get('reserved', 0) >= 0 && data.get('onLoan', 0) >= 0
+          && data.get('reserved', 0) + data.get('onLoan', 0) <= data.get('quantity', 1);
+      }
+      function normalCatalogEdit(before, after) {
+        let committed = before.get('reserved', 0) + before.get('onLoan', 0);
+        return after.get('reserved', 0) == before.get('reserved', 0)
+          && after.get('onLoan', 0) == before.get('onLoan', 0)
+          && after.get('lastLoanId', '') == before.get('lastLoanId', '')
+          && (committed == 0 || (after.roomId == before.roomId && after.status != 'retired'));
+      }
+      function verifiedLoanEdit(before, after) {
+        let loanId = after.lastLoanId;
+        let previous = get(/databases/$(database)/documents/loans/$(loanId)).data;
+        let loan = getAfter(/databases/$(database)/documents/loans/$(loanId)).data;
+        let action = loan.history[loan.history.size() - 1];
+        return after.diff(before).affectedKeys().hasOnly(['reserved', 'onLoan', 'lastLoanId', 'status'])
+          && loan.equipmentId == id && previous.status != loan.status && action.by == request.auth.uid
+          && stockTransition(before, after, previous, loan);
+      }
+      allow read: if campusAccess();
+      allow create: if operator() && validStock(request.resource.data)
+        && request.resource.data.get('reserved', 0) == 0 && request.resource.data.get('onLoan', 0) == 0
+        && request.resource.data.get('lastLoanId', '') == '';
+      allow update: if operator() && validStock(request.resource.data)
+        && (normalCatalogEdit(resource.data, request.resource.data) || verifiedLoanEdit(resource.data, request.resource.data));
+      allow delete: if operator() && resource.data.get('reserved', 0) + resource.data.get('onLoan', 0) == 0;
+    }
+
+    match /equipmentImages/{id} {
+      allow get: if campusAccess();
+      allow create, update: if operator()
+        && request.resource.data.keys().hasAll(['version', 'data'])
+        && request.resource.data.keys().hasOnly(['version', 'data'])
+        && request.resource.data.version is string
+        && request.resource.data.version == getAfter(/databases/$(database)/documents/equipment/$(id)).data.imageVersion
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 120000
+        && request.resource.data.data.matches('^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$');
+      allow delete: if operator();
+    }
+
+    match /catalogCodes/{id} {
+      allow read, write: if admin() || (operator() && id.matches('^equipment_.*$'));
+    }
+
+    match /bookingSlots/{dayId} {
+      allow read: if campusAccess();
+      allow create, update: if admin()
+        && request.resource.data.keys().hasAll(['roomId', 'date', 'slots'])
+        && request.resource.data.keys().hasOnly(['roomId', 'date', 'slots', 'blocks'])
+        && dayId == request.resource.data.roomId + '_' + request.resource.data.date
+        && request.resource.data.slots is map
+        && request.resource.data.slots.keys().hasOnly(['1','2','3','4','5','6','7','8','9','10'])
+        && request.resource.data.get('blocks', {}) is map
+        && request.resource.data.get('blocks', {}).keys().hasOnly(['1','2','3','4','5','6','7','8','9','10'])
+        && !request.resource.data.slots.keys().hasAny(request.resource.data.get('blocks', {}).keys());
+    }
+
+    match /bookings/{id} {
+      allow read: if campusAccess() && (resource.data.ownerId == request.auth.uid || admin());
+      allow create: if canBook() && validBooking(request.resource.data);
+      allow update: if campusAccess()
+        && request.resource.data.updatedAt is int
+        && (
+          (resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'cancellation'])
+            && validAction(request.resource.data.cancellation, 0)
+            && (resource.data.ownerId == request.auth.uid || admin()))
+          || (admin() && resource.data.status == 'pending'
+            && request.resource.data.status == 'rejected'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'review'])
+            && validAction(request.resource.data.review, 3))
+          || (admin() && resource.data.status == 'pending'
+            && request.resource.data.status == 'approved'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'review'])
+            && validAction(request.resource.data.review, 0)
+            && get(/databases/$(database)/documents/rooms/$(resource.data.roomId)).data.status == 'active'
+            && reviewedSlots(resource.data, id, false))
+          || (admin() && resource.data.status == 'approved'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'cancellation'])
+            && validAction(request.resource.data.cancellation, 0)
+            && reviewedSlots(resource.data, id, true))
+        );
+    }
+
+    function stockTransition(before, after, previous, loan) {
+      let quantity = previous.quantity;
+      let oldReserved = before.get('reserved', 0);
+      let oldBorrowed = before.get('onLoan', 0);
+      let condition = loan.history[loan.history.size() - 1].condition;
+      let nextStatus = loan.status == 'returned' && condition != 'active' ? condition : before.status;
+      return (loan.status != 'approved' && loan.status != 'borrowed' || before.status == 'active')
+        && after.get('reserved', 0) == oldReserved + (loan.status == 'approved' ? quantity : previous.status == 'approved' ? -quantity : 0)
+        && after.get('onLoan', 0) == oldBorrowed + (loan.status == 'borrowed' ? quantity : loan.status == 'returned' ? -quantity : 0)
+        && after.status == nextStatus;
+    }
+
+    match /loans/{id} {
+      function validRequest(loan) {
+        let item = get(/databases/$(database)/documents/equipment/$(loan.equipmentId)).data;
+        return loan.keys().hasOnly(['equipmentId', 'equipmentCode', 'equipmentName', 'roomId', 'ownerId', 'ownerName',
+          'quantity', 'purpose', 'startDate', 'dueDate', 'status', 'createdAt', 'history'])
+          && loan.equipmentCode == item.code && loan.equipmentName == item.name && loan.roomId == item.roomId
+          && loan.ownerId == request.auth.uid && loan.ownerName is string && loan.ownerName.size() <= 256
+          && loan.quantity is int && loan.quantity >= 1
+          && loan.quantity <= item.get('quantity', 1) - item.get('reserved', 0) - item.get('onLoan', 0)
+          && item.status == 'active'
+          && loan.purpose is string && loan.purpose.size() >= 3 && loan.purpose.size() <= 160
+          && loan.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && loan.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && loan.status == 'pending' && loan.createdAt is int && loan.history == [];
+      }
+
+      function updatedStock(before, after) {
+        let equipmentId = before.equipmentId;
+        let item = get(/databases/$(database)/documents/equipment/$(equipmentId)).data;
+        let next = getAfter(/databases/$(database)/documents/equipment/$(equipmentId)).data;
+        return next.lastLoanId == id && stockTransition(item, next, before, after);
+      }
+
+      function validTransition(before, after) {
+        let entry = after.history[after.history.size() - 1];
+        let decision = after.status;
+        return after.diff(before).affectedKeys().hasOnly(['status', 'updatedAt', 'history'])
+          && after.updatedAt is int && after.history == before.history.concat([entry])
+          && entry.keys().hasOnly(['status', 'by', 'at', 'note', 'condition'])
+          && entry.status == decision && entry.by == request.auth.uid && entry.at == after.updatedAt
+          && entry.note is string && entry.note.size() <= 240
+          && (decision == 'returned' ? entry.condition in ['active', 'broken', 'maintenance'] : entry.condition == '')
+          && (
+            (before.status == 'pending' && decision == 'cancelled' && (before.ownerId == request.auth.uid || operator()))
+            || (operator() && before.status == 'pending' && decision == 'rejected' && entry.note.size() >= 3)
+            || (operator() && ((before.status == 'pending' && decision == 'approved')
+              || (before.status == 'approved' && decision in ['borrowed', 'cancelled'])
+              || (before.status == 'borrowed' && decision == 'returned')) && updatedStock(before, after))
+          );
+      }
+
+      allow read: if campusAccess() && (resource.data.ownerId == request.auth.uid || operator());
+      allow create: if canBorrow() && validRequest(request.resource.data);
+      allow update: if campusAccess() && validTransition(resource.data, request.resource.data);
+    }
+
+    match /incidents/{id} {
+      function validHistory(before, after) {
+        let entry = after.history[after.history.size() - 1];
+        return after.history == before.get('history', []).concat([entry])
+          && entry.keys().hasOnly(['status', 'note', 'handledBy', 'updatedAt', 'maintenanceDate', 'assigneeId', 'assigneeName'])
+          && entry.status == after.status && entry.note == after.note && entry.handledBy == after.handledBy
+          && entry.updatedAt == after.updatedAt && entry.maintenanceDate == after.maintenanceDate
+          && entry.assigneeId == after.assigneeId && entry.assigneeName == after.assigneeName;
+      }
+      function validIncident(data) {
+        let item = data.equipmentId == '' ? get(/databases/$(database)/documents/rooms/$(data.roomId))
+          : get(/databases/$(database)/documents/equipment/$(data.equipmentId));
+        return data.keys().hasAll(['equipmentId', 'equipmentName', 'equipmentCode', 'roomId', 'description',
+          'ownerId', 'ownerName', 'status', 'createdAt'])
+          && data.keys().hasOnly(['equipmentId', 'equipmentName', 'equipmentCode', 'roomId', 'description',
+            'ownerId', 'ownerName', 'status', 'createdAt'])
+          && data.equipmentName == item.data.name && data.equipmentCode == item.data.code
+          && (data.equipmentId == '' || data.roomId == item.data.roomId)
+          && data.ownerId == request.auth.uid && data.ownerName is string && data.ownerName.size() <= 256
+          && data.description is string && data.description.size() >= 5 && data.description.size() <= 480
+          && data.status == 'open' && data.createdAt is int;
+      }
+
+      allow read: if campusAccess() && (operator() || resource.data.ownerId == request.auth.uid);
+      allow create: if campusAccess() && validIncident(request.resource.data);
+      allow update: if operator()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'handledBy', 'updatedAt', 'maintenanceDate', 'assigneeId', 'assigneeName', 'history'])
+        && validHistory(resource.data, request.resource.data)
+        && request.resource.data.handledBy == request.auth.uid && request.resource.data.updatedAt is int
+        && request.resource.data.note is string && request.resource.data.note.size() <= 480
+        && request.resource.data.assigneeId is string && request.resource.data.assigneeName is string
+        && request.resource.data.assigneeName.size() <= 256
+        && request.resource.data.maintenanceDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')
+        && (
+          (resource.data.status in ['open', 'repairing'] && request.resource.data.status == 'repairing')
+          || (resource.data.status in ['open', 'repairing'] && request.resource.data.status == 'resolved'
+            && request.resource.data.note.size() >= 5)
+        );
+    }
+  }
+}

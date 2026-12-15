@@ -1,0 +1,40 @@
+Quản lý phòng học và thiết bị
+Ứng dụng quản lý phòng học, lịch sử dụng và thiết bị.
+
+Quản lý phòng.
+Quản lý thiết bị.
+Đăng ký sử dụng.
+Theo dõi trạng thái.
+Phân công:
+
+I. Đối tượng sử dụng và quyền
+
+| Đối tượng | Quyền trong hệ thống |
+| --- | --- |
+| Quản trị viên | Cấp tài khoản, phân quyền, quản lý phòng học, xét duyệt đăng ký, kiểm soát thiết bị, bảo trì và báo cáo. |
+| Giảng viên | Tra cứu lịch, đăng ký sử dụng phòng, đăng ký mượn thiết bị và theo dõi yêu cầu của mình. |
+| Sinh viên | Tra cứu phòng, lịch và thiết bị. Đăng ký phòng khi quản trị viên cấp quyền riêng. |
+| Nhân viên cơ sở vật chất | Quản lý danh mục thiết bị, bàn giao, nhận lại thiết bị và xử lý sự cố. |
+
+II. Quy trình nghiệp vụ bổ sung
+
+1. Đăng ký phòng. Tra cứu theo ngày, tuần hoặc tháng → chọn phòng, ngày và các tiết liên tiếp → gửi đơn → quản trị viên duyệt hoặc từ chối → người đăng ký nhận thông báo trong web. Hệ thống kiểm tra trùng khi duyệt. Hủy đơn được duyệt sẽ giải phóng các tiết tương ứng.
+2. Mượn và trả thiết bị. Chọn thiết bị còn khả dụng, số lượng, ngày nhận, hạn trả và mục đích → nhân viên duyệt và giữ số lượng → xác nhận bàn giao → nhận lại và ghi tình trạng. Khi hủy phiếu đã duyệt, hệ thống trả số lượng về kho. Nếu trả quá hạn, phiếu được đánh dấu trong danh sách.
+3. Xử lý sự cố. Người dùng gửi báo cáo cho phòng hoặc thiết bị → quản trị viên phân công hoặc nhân viên tiếp nhận → ghi ngày bảo trì dự kiến → cập nhật tiến độ → lưu kết quả. Khi cần ngừng nhận lịch trong giờ bảo trì, quản trị viên khóa các tiết liên quan trên lịch.
+4. Quản lý tài khoản. Quản trị viên tạo tài khoản, chỉnh hồ sơ và gán quyền. Người dùng đặt mật khẩu lần đầu hoặc đổi mật khẩu trong web. Khi nghỉ sử dụng, quản trị viên khóa quyền để giữ lịch sử yêu cầu và xử lý.
+
+III. Quy tắc nghiệp vụ và kiểm thử
+
+- Phòng ngừng hoạt động vẫn giữ liên kết với các đơn và thiết bị đã ghi nhận.
+- Trạng thái “Đang sử dụng” của phòng tính theo tiết đã duyệt và giờ hiện tại tại Việt Nam. Trạng thái này thể hiện lịch, chưa xác nhận có người đang ở trong phòng.
+- Số thiết bị có thể mượn bằng tổng số lượng trừ số đã được giữ chỗ và số đang được bàn giao. Kiểm thử hai phiếu tranh chấp số lượng cuối cùng và hai đơn tranh chấp một tiết.
+- Kiểm thử quyền trên Firebase cho từng vai trò, gồm sinh viên có và chưa có quyền đăng ký phòng, người chỉ được xem phiếu của mình, và nhân viên được bàn giao thiết bị.
+- Báo cáo lọc theo kỳ và xuất Excel. Thông báo hiển thị trong website, gồm kết quả xử lý, hạn trả và lịch bảo trì.
+
+IV. Phân công đề xuất cho nhóm 5 người
+
+1. Tài khoản, đăng nhập, đổi mật khẩu và phân quyền.
+2. Danh mục, chi tiết phòng và trạng thái phòng.
+3. Danh mục thiết bị, số lượng, mượn, bàn giao và nhận trả.
+4. Lịch ngày/tuần/tháng, đăng ký và xét duyệt phòng.
+5. Bảo trì, thông báo, báo cáo, kiểm thử tích hợp và bàn giao.

@@ -1,0 +1,28 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function flags() {
+      return firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data;
+    }
+
+    function campusAccess() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/roles/$(request.auth.uid))
+        && !flags().get('disabled', false)
+        && (flags().get('admin', false) || flags().get('member', false)
+          || flags().get('role', '') in ['admin', 'lecturer', 'student', 'facilities']);
+    }
+
+    function operator() {
+      return campusAccess() && (flags().get('admin', false) || flags().get('role', '') in ['admin', 'facilities']);
+    }
+
+    match /equipment/{id}/{file} {
+      allow get: if campusAccess();
+      allow create: if operator()
+        && request.resource.size <= 3 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if operator();
+    }
+  }
+}

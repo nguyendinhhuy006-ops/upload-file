@@ -1,0 +1,9 @@
+dist/
+node_modules/
+.vercel/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+storage-debug.log
+ui-check/
+.env*
